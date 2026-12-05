@@ -679,5 +679,24 @@ ok(idx.stretches.length === 1 && idx.stretches[0].last.hash === hex(1001), '...a
     '...and the page never calls it without a seq commit from a header it verified');
 }
 
+// ---- A REAL PROOF WITH THE LANE ACTIVE, AS AN ARCHIVE STORES IT (5 Dec: the canvas archive failed on every run from 3 Dec with "invalid type:
+// string, expected u64"). test/fixtures/lane-proof-active-tn10.json: a testnet-10 node's proof at a canvas lane block, passed through JSON exactly as
+// tools/archive-github.mjs writes it, so its lane entry's blueScore is decimal text. The only earlier real proof was one of absence (no entry, no
+// number), which is why no test saw this.
+{
+  const LF = await import('../src/chain/lanefeed.js'), H = await import('../src/chain/headers.js');
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, 'test/fixtures/lane-proof-active-tn10.json'), 'utf8'));
+  const hdrOk = H.verifyHeader(k, fx.header, fx.blockHash, fx.parentHeader.hash);
+  const args = over => ({ proof: fx.proof, laneKey: fx.laneKey, blockHash: fx.blockHash, header: fx.header, parentHeader: fx.parentHeader, ...over });
+  const got = (() => { try { return LF.checkProof(k, args({})); } catch (e) { return { err: e.message }; } })();
+  ok(hdrOk.ok && typeof fx.proof.lane.blueScore === 'string' && got.active === true && got.blueScore === BigInt(fx.blueScore) && /^[0-9a-f]{64}$/.test(got.tip),
+    'AN ARCHIVED PROOF: a real proof with the lane active, its blueScore stored as text, verifies (' + JSON.stringify(got, (_, v) => typeof v === 'bigint' ? String(v) : v) + ')');
+  const asNumber = { ...fx.proof, lane: { ...fx.proof.lane, blueScore: Number(fx.proof.lane.blueScore) } };
+  ok((() => { try { return LF.checkProof(k, args({ proof: asNumber })).active === true; } catch { return false; } })(), '...and with it as a plain number');
+  const later = { ...fx.proof, lane: { ...fx.proof.lane, blueScore: String(BigInt(fx.proof.lane.blueScore) + 1n) } };
+  ok(!!throws(() => LF.checkProof(k, args({ proof: later }))) && !!throws(() => LF.checkProof(k, args({ proof: { ...fx.proof, lane: { ...fx.proof.lane, blueScore: '1e9' } } }))),
+    '...and a changed blueScore, or one that is not a whole number, is still refused');
+}
+
 console.log(fails ? fails + ' FAILED' : 'all lane checks passed');
 process.exit(fails ? 1 : 0);

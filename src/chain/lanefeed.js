@@ -119,6 +119,18 @@ export function laneNext(kaspa, laneKey, cur, ctx, finalityDepth = LANE_FINALITY
 }
 
 /**
+ * A proof as the SDK takes it. A proof that went through JSON (an archive item, a saved copy) carries its lane entry's blueScore as decimal text,
+ * and the SDK refuses text where it wants a u64 ("invalid type: string, expected u64"): the canvas archive failed on every run from 3 Dec until this.
+ * Anything else that is not a whole number is left as it is, for the SDK to refuse.
+ */
+export function sdkProof(proof) {
+  const l = proof && proof.lane;
+  if (!l || typeof l !== 'object' || typeof l.blueScore === 'bigint') return proof;
+  const s = typeof l.blueScore === 'number' && Number.isSafeInteger(l.blueScore) ? String(l.blueScore) : l.blueScore;
+  return typeof s === 'string' && /^[0-9]{1,20}$/.test(s) ? { ...proof, lane: { ...l, blueScore: BigInt(s) } } : proof;
+}
+
+/**
  * Checks a lane proof against a verified header. Returns { active, tip, blueScore } or throws.
  * `blockHash` is the block the proof was asked for, and `header` that block's header as this page verified it (its hash and proof of work: headers.js);
  * `header` needs acceptedIdMerkleRoot. `parentHeader` (optional) is the selected parent's, to check the proof's parent link too.
@@ -131,7 +143,7 @@ export function laneNext(kaspa, laneKey, cur, ctx, finalityDepth = LANE_FINALITY
 export function checkProof(kaspa, { proof, laneKey, blockHash, header, parentHeader }) {
   if (!blockHash) throw new Error('checkProof needs the hash of the block the proof is for');
   if (!header || !header.acceptedIdMerkleRoot) throw new Error('checkProof needs the verified header of the block the proof is for');
-  const v = kaspa.verifySeqCommitLaneProof({ proof, laneKey, seqCommit: header.acceptedIdMerkleRoot, ...(parentHeader ? { parentSeqCommit: parentHeader.acceptedIdMerkleRoot } : {}) });
+  const v = kaspa.verifySeqCommitLaneProof({ proof: sdkProof(proof), laneKey, seqCommit: header.acceptedIdMerkleRoot, ...(parentHeader ? { parentSeqCommit: parentHeader.acceptedIdMerkleRoot } : {}) });
   const entry = v && typeof v === 'object' && 'active' in v ? (v.active ? v.lane : null) : (v || null);
   return entry ? { active: true, tip: entry.tip, blueScore: BigInt(entry.blueScore) } : { active: false };
 }
